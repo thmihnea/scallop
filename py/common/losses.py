@@ -21,6 +21,7 @@ from typing import Dict, Optional, Tuple
 
 import torch
 from torch.func import functional_call
+from torch.utils.checkpoint import checkpoint
 
 from .se3_utils import remove_mean
 from .com_lift import importance_source_energy
@@ -425,8 +426,9 @@ def log_importance(net, params, x, energy, n_steps):
     grid = [k / n_steps for k in range(n_steps, -1, -1)]
     z, logq = x, 0.0
     for a, b in zip(grid[:-1], grid[1:]):
-        u, d = _apply(net, params, "calc_phi", x.new_full((len(x),), a), x.new_full((len(x),), b), z,
-                      train=False, return_div=True)
+        # Recomputed in the backward pass rather than stored: the penalty no longer holds n_steps jumps.
+        u, d = checkpoint(_apply, net, params, "calc_phi", x.new_full((len(x),), a), x.new_full((len(x),), b), z,
+                          train=False, return_div=True, use_reentrant=False, preserve_rng_state=False)
         logq = logq + (b - a) * net.config.divergence_rescale * _sum_non_batch(d)
         z = z + (b - a) * u
     logq = logq - 0.5 * _sum_non_batch(z.square()) / float(net.config.rescale) ** 2
